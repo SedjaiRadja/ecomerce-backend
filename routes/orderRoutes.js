@@ -7,6 +7,7 @@ const {
   getAllOrders,
   getOrder,
   updateOrderStatus,
+  deleteOrder,
 } = require("../controllers/orderController");
 
 const authMiddleware = require("../middleware/authMiddleware");
@@ -36,4 +37,5 @@ router.get("/:orderId", authMiddleware, adminMiddleware, getOrder);
 
 router.put("/:orderId", authMiddleware, adminMiddleware, updateOrderStatus);
 
+router.delete("/:orderId", authMiddleware, adminMiddleware, deleteOrder);
 module.exports = router;

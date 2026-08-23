@@ -19,14 +19,8 @@ const createOrder = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const {
-      firstName,
-      lastName,
-      street,
-      city,
-      wilaya,
-      phone,
-    } = req.body.shippingAddress || {};
+    const { firstName, lastName, street, city, wilaya, phone } =
+      req.body.shippingAddress || {};
 
     /*
     |--------------------------------------------------------------------------
@@ -34,17 +28,8 @@ const createOrder = async (req, res) => {
     |--------------------------------------------------------------------------
     */
 
-    if (
-      !firstName ||
-      !lastName ||
-      !street ||
-      !city ||
-      !wilaya ||
-      !phone
-    ) {
-      return res
-        .status(400)
-        .send("Complete shipping information is required");
+    if (!firstName || !lastName || !street || !city || !wilaya || !phone) {
+      return res.status(400).send("Complete shipping information is required");
     }
 
     /*
@@ -68,9 +53,7 @@ const createOrder = async (req, res) => {
     */
 
     if (cart.items.length === 0) {
-      return res
-        .status(400)
-        .send("Cannot create an order from an empty cart");
+      return res.status(400).send("Cannot create an order from an empty cart");
     }
 
     /*
@@ -103,15 +86,13 @@ const createOrder = async (req, res) => {
       */
 
       if (product.stock <= 0) {
-        return res.status(400).send(
-          `${product.name} is out of stock`,
-        );
+        return res.status(400).send(`${product.name} is out of stock`);
       }
 
       if (item.quantity > product.stock) {
-        return res.status(400).send(
-          `Not enough stock available for ${product.name}`,
-        );
+        return res
+          .status(400)
+          .send(`Not enough stock available for ${product.name}`);
       }
 
       /*
@@ -292,9 +273,7 @@ const cancelMyOrder = async (req, res) => {
     }
 
     if (order.status !== "pending") {
-      return res
-        .status(400)
-        .send("You cannot cancel this order");
+      return res.status(400).send("You cannot cancel this order");
     }
 
     order.status = "cancelled";
@@ -427,9 +406,67 @@ const updateOrderStatus = async (req, res) => {
   } catch (error) {
     console.error("Update order status error:", error);
 
-    return res
-      .status(500)
-      .send("Failed to update order status");
+    return res.status(500).send("Failed to update order status");
+  }
+};
+
+const deleteOrder = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+
+    /* =====================================================
+       CHECK ORDER ID
+    ===================================================== */
+
+    if (!mongoose.Types.ObjectId.isValid(orderId)) {
+      return res.status(400).send("Invalid order ID");
+    }
+
+    /* =====================================================
+       FIND ORDER
+    ===================================================== */
+
+    const order = await Order.findById(orderId);
+
+    if (!order) {
+      return res.status(404).send("Order not found");
+    }
+
+    /* =====================================================
+       RESTORE PRODUCT STOCK
+    ===================================================== */
+
+    for (const item of order.items) {
+      const product = await Product.findById(item.product);
+
+      if (!product) {
+        console.warn(`Product ${item.product} not found while restoring stock`);
+
+        continue;
+      }
+
+      product.stock += item.quantity;
+
+      await product.save();
+    }
+
+    /* =====================================================
+       DELETE ORDER
+    ===================================================== */
+
+    await Order.findByIdAndDelete(orderId);
+
+    /* =====================================================
+       RESPONSE
+    ===================================================== */
+
+    return res.status(200).json({
+      message: "Order deleted successfully and stock restored",
+    });
+  } catch (error) {
+    console.error("Delete order error:", error);
+
+    return res.status(500).send("Failed to delete order and restore stock");
   }
 };
 
@@ -447,4 +484,5 @@ module.exports = {
   getAllOrders,
   getOrder,
   updateOrderStatus,
+  deleteOrder,
 };
