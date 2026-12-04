@@ -18,160 +18,102 @@ const mongoose = require("mongoose");
 const createOrder = async (req, res) => {
   try {
     const userId = req.user.id;
+
     console.log("CREATE ORDER USER:", userId);
-    const { firstName, lastName, street, city, wilaya, phone } =
-      req.body.shippingAddress || {};
 
-    /*
-    |--------------------------------------------------------------------------
-    | CHECK SHIPPING INFORMATION
-    |--------------------------------------------------------------------------
-    */
-
-    if (!firstName || !lastName || !street || !city || !wilaya || !phone) {
-      return res.status(400).send("Complete shipping information is required");
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | GET USER CART
-    |--------------------------------------------------------------------------
-    */
-
-    const cart = await Cart.findOne({
-      user: userId,
-    });
+    // Find user's cart
+    const cart = await Cart.findOne({ user: userId }).populate(
+      "items.product"
+    );
 
     if (!cart) {
-      return res.status(404).send("Cart not found");
-    }
-    console.log("CART FOUND:", !!existingCart);
-console.log("CART ID:", existingCart?._id);
-console.log("CART ITEMS:", existingCart?.items?.length);
-    /*
-    |--------------------------------------------------------------------------
-    | CHECK EMPTY CART
-    |--------------------------------------------------------------------------
-    */
-
-    if (cart.items.length === 0) {
-      return res.status(400).send("Cannot create an order from an empty cart");
+      return res.status(404).json({
+        message: "Cart not found",
+      });
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | PREPARE ORDER ITEMS
-    |--------------------------------------------------------------------------
-    */
+    if (!cart.items || cart.items.length === 0) {
+      return res.status(400).json({
+        message: "Your cart is empty",
+      });
+    }
+
+    // Validate shipping address
+    const {
+      firstName,
+      lastName,
+      street,
+      city,
+      wilaya,
+      phone,
+    } = req.body.shippingAddress || {};
+
+    if (
+      !firstName ||
+      !lastName ||
+      !street ||
+      !city ||
+      !wilaya ||
+      !phone
+    ) {
+      return res.status(400).json({
+        message: "Please provide complete shipping information",
+      });
+    }
 
     let totalPrice = 0;
-
     const orderItems = [];
 
+    // Validate products and calculate total price
     for (const item of cart.items) {
-      const product = await Product.findById(item.product);
-
-      /*
-      |----------------------------------------------------------------------
-      | PRODUCT NOT FOUND
-      |----------------------------------------------------------------------
-      */
+      const product = await Product.findById(item.product._id);
 
       if (!product) {
-        return res.status(404).send("Product not found");
+        return res.status(404).json({
+          message: `Product not found: ${item.product.name}`,
+        });
       }
 
-      /*
-      |----------------------------------------------------------------------
-      | CHECK STOCK
-      |----------------------------------------------------------------------
-      */
-
-      if (product.stock <= 0) {
-        return res.status(400).send(`${product.name} is out of stock`);
+      if (product.stock < item.quantity) {
+        return res.status(400).json({
+          message: `Insufficient stock for ${product.name}`,
+        });
       }
-
-      if (item.quantity > product.stock) {
-        return res
-          .status(400)
-          .send(`Not enough stock available for ${product.name}`);
-      }
-
-      /*
-      |----------------------------------------------------------------------
-      | CALCULATE PRICE
-      |----------------------------------------------------------------------
-      */
-
-      const itemTotal = product.price * item.quantity;
-
-      totalPrice += itemTotal;
 
       orderItems.push({
         product: product._id,
         quantity: item.quantity,
         price: product.price,
       });
+
+      totalPrice += product.price * item.quantity;
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | CREATE ORDER
-    |--------------------------------------------------------------------------
-    */
-
+    // Create order
     const order = await Order.create({
       user: userId,
-
       items: orderItems,
-
-      totalPrice,
-
       shippingAddress: {
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        street: street.trim(),
-        city: city.trim(),
-        wilaya: wilaya.trim(),
-        phone: phone.trim(),
+        firstName,
+        lastName,
+        street,
+        city,
+        wilaya,
+        phone,
       },
-
-      status: "pending",
+      totalPrice,
     });
 
-    /*
-    |--------------------------------------------------------------------------
-    | UPDATE STOCK
-    |--------------------------------------------------------------------------
-    */
-
+    // Decrease product stock
     for (const item of cart.items) {
-      const product = await Product.findById(item.product);
-
-      if (!product) {
-        continue;
-      }
-
-      product.stock -= item.quantity;
-
-      await product.save();
+      await Product.findByIdAndUpdate(item.product._id, {
+        $inc: { stock: -item.quantity },
+      });
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | CLEAR CART
-    |--------------------------------------------------------------------------
-    */
-
+    // Clear cart after successful order
     cart.items = [];
-
     await cart.save();
-
-    /*
-    |--------------------------------------------------------------------------
-    | RESPONSE
-    |--------------------------------------------------------------------------
-    */
 
     return res.status(201).json({
       message: "Order created successfully",
@@ -180,7 +122,10 @@ console.log("CART ITEMS:", existingCart?.items?.length);
   } catch (error) {
     console.error("Create order error:", error);
 
-    return res.status(500).send("Failed to create order");
+    return res.status(500).json({
+      message: "Failed to create order",
+      error: error.message,
+    });
   }
 };
 
