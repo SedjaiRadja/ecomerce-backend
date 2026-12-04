@@ -96,22 +96,22 @@ const login = async (req, res) => {
   res
     .cookie("accessToken", accessToken, {
       httpOnly: true,
-      secure: false,
-      sameSite: "lax",
-      maxAge: 1000 * 60 * 60,
+      secure: true,
+      sameSite: "none",
+      maxAge: 1000 * 60 * 60, // 1 hour
+      path: "/",
     })
     .cookie("refreshToken", refreshToken, {
       httpOnly: true,
-      secure: false,
-      sameSite: "lax",
-      maxAge: 1000 * 60 * 60 * 24 * 7,
+      secure: true,
+      sameSite: "none",
+      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
+      path: "/",
     })
     .status(200)
     .json({
       message: "Connexion réussie",
-
       token: accessToken,
-
       user: {
         id: user._id,
         name: user.name,
