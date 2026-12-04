@@ -11,6 +11,7 @@ const Product = require("../models/Product");
 const addProductToCart = async (req, res) => {
   try {
     const userId = req.user.id;
+    console.log("ADD TO CART USER:", userId);
     const { productId, quantity } = req.body;
 
     // Check product ID

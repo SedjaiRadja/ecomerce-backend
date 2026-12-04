@@ -18,7 +18,7 @@ const mongoose = require("mongoose");
 const createOrder = async (req, res) => {
   try {
     const userId = req.user.id;
-
+    console.log("CREATE ORDER USER:", userId);
     const { firstName, lastName, street, city, wilaya, phone } =
       req.body.shippingAddress || {};
 
@@ -45,7 +45,9 @@ const createOrder = async (req, res) => {
     if (!cart) {
       return res.status(404).send("Cart not found");
     }
-
+    console.log("CART FOUND:", !!existingCart);
+console.log("CART ID:", existingCart?._id);
+console.log("CART ITEMS:", existingCart?.items?.length);
     /*
     |--------------------------------------------------------------------------
     | CHECK EMPTY CART
