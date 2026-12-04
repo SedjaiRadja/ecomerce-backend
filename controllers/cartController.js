@@ -338,6 +338,47 @@ const clearCart = async (req, res) => {
 
 /*
 |--------------------------------------------------------------------------
+| GET CART COUNT
+|--------------------------------------------------------------------------
+*/
+
+const getCartCount = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const cart = await Cart.findOne({ user: userId }).select("items");
+
+    if (!cart) {
+      return res.status(200).json({
+        count: 0,
+      });
+    }
+
+    const count = cart.items.reduce(
+      (total, item) => total + item.quantity,
+      0
+    );
+
+    return res.status(200).json({
+      count,
+    });
+  } catch (error) {
+    console.error("Get cart count error:", error);
+
+    return res.status(500).json({
+      message: "Failed to get cart count",
+    });
+  }
+};
+
+module.exports = {
+  getCartCount,
+};
+
+module.exports = { getCartCount };
+
+/*
+|--------------------------------------------------------------------------
 | EXPORTS
 |--------------------------------------------------------------------------
 */
@@ -348,4 +389,5 @@ module.exports = {
   updateCartQuantity,
   removeProductToCart,
   clearCart,
+  getCartCount,
 };

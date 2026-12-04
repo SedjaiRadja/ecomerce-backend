@@ -27,7 +27,10 @@ const app = express();
 const allowedOrigins = [
   "http://localhost:3000",
   "http://localhost:3001",
-];
+  process.env.CLIENT_URL,
+]
+  .filter((origin) => typeof origin === "string" && origin.trim() !== "")
+  .map((origin) => origin.trim().replace(/\/+$/, ""));
 
 app.use(
   cors({
@@ -38,7 +41,7 @@ app.use(
         return callback(null, true);
       }
 
-      if (allowedOrigins.includes(origin)) {
+      if (allowedOrigins.includes(origin.trim().replace(/\/+$/, ""))) {
         return callback(null, true);
       }
 
