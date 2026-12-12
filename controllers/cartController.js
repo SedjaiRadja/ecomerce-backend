@@ -2,6 +2,39 @@ const mongoose = require("mongoose");
 const Cart = require("../models/Cart");
 const Product = require("../models/Product");
 
+const CART_PRODUCT_FIELDS =
+  "_id name description price image images category stock";
+
+const populateCart = async (cart) => {
+  await cart.populate({
+    path: "items.product",
+    select: CART_PRODUCT_FIELDS,
+  });
+
+  return cart;
+};
+
+const serializeCart = (cart) => {
+  const data = cart.toObject();
+
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      if (!item.product || typeof item.product !== "object") {
+        return item;
+      }
+
+      return {
+        ...item,
+        product: {
+          ...item.product,
+          image: item.product.image || item.product.images?.[0] || "",
+        },
+      };
+    }),
+  };
+};
+
 /*
 |--------------------------------------------------------------------------
 | ADD PRODUCT TO CART
@@ -71,11 +104,11 @@ const addProductToCart = async (req, res) => {
       });
 
       // Populate product information
-      await cart.populate("items.product");
+      await populateCart(cart);
 
       return res.status(201).json({
         message: "Product added to cart successfully",
-        cart,
+        cart: serializeCart(cart),
       });
     }
 
@@ -113,11 +146,11 @@ const addProductToCart = async (req, res) => {
     await cart.save();
 
     // Populate product information
-    await cart.populate("items.product");
+    await populateCart(cart);
 
     return res.status(200).json({
       message: "Product added to cart successfully",
-      cart,
+      cart: serializeCart(cart),
     });
   } catch (error) {
     console.error("Add to cart error:", error);
@@ -136,19 +169,13 @@ const getCart = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const cart = await Cart.findOne({ user: userId }).populate({
-      path: "items.product",
-      model: "Product",
-      select: "_id name description price image category stock",
-    });
+    const cart = await Cart.findOne({ user: userId });
 
     if (!cart) {
       return res.status(404).send("Cart not found");
     }
-
-    console.log("POPULATED CART:", JSON.stringify(cart, null, 2));
-
-    return res.status(200).json(cart);
+    await populateCart(cart);
+    return res.status(200).json(serializeCart(cart));
   } catch (error) {
     console.error("Get cart error:", error);
 
@@ -228,11 +255,11 @@ const updateCartQuantity = async (req, res) => {
     await cart.save();
 
     // Populate product information
-    await cart.populate("items.product");
+    await populateCart(cart);
 
     return res.status(200).json({
       message: "Cart quantity updated successfully",
-      cart,
+      cart: serializeCart(cart),
     });
   } catch (error) {
     console.error("Update cart error:", error);
@@ -286,11 +313,11 @@ const removeProductToCart = async (req, res) => {
     await cart.save();
 
     // Populate product information
-    await cart.populate("items.product");
+    await populateCart(cart);
 
     return res.status(200).json({
       message: "Product removed from cart successfully",
-      cart,
+      cart: serializeCart(cart),
     });
   } catch (error) {
     console.error("Remove cart item error:", error);
@@ -324,11 +351,11 @@ const clearCart = async (req, res) => {
     await cart.save();
 
     // Populate product information
-    await cart.populate("items.product");
+    await populateCart(cart);
 
     return res.status(200).json({
       message: "Cart cleared successfully",
-      cart,
+      cart: serializeCart(cart),
     });
   } catch (error) {
     console.error("Clear cart error:", error);
@@ -355,10 +382,7 @@ const getCartCount = async (req, res) => {
       });
     }
 
-    const count = cart.items.reduce(
-      (total, item) => total + item.quantity,
-      0
-    );
+    const count = cart.items.reduce((total, item) => total + item.quantity, 0);
 
     return res.status(200).json({
       count,

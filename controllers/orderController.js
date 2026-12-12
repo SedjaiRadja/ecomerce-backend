@@ -3,6 +3,126 @@ const Cart = require("../models/Cart");
 const Product = require("../models/Product");
 const mongoose = require("mongoose");
 
+class OrderCancellationError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function cancelOrderWithStock(orderId, userId) {
+  const session = await mongoose.startSession();
+  let cancelledOrder;
+
+  try {
+    await session.withTransaction(
+      async () => {
+        const orderFilter = { _id: orderId };
+
+        if (userId) {
+          orderFilter.user = userId;
+        }
+
+        const order = await Order.findOne(orderFilter).session(session);
+
+        if (!order) {
+          throw new OrderCancellationError(404, "Order not found");
+        }
+
+        if (order.status === "cancelled") {
+          cancelledOrder = order;
+          return;
+        }
+
+        if (order.status !== "pending") {
+          throw new OrderCancellationError(
+            409,
+            "Only pending orders can be cancelled",
+          );
+        }
+
+        const quantitiesByProduct = new Map();
+
+        for (const item of order.items) {
+          const productId = item.product?._id
+            ? item.product._id.toString()
+            : item.product?.toString();
+
+          if (
+            !productId ||
+            !mongoose.Types.ObjectId.isValid(productId) ||
+            !Number.isSafeInteger(item.quantity) ||
+            item.quantity < 1
+          ) {
+            throw new OrderCancellationError(
+              409,
+              "Order contains invalid product or quantity data",
+            );
+          }
+
+          const totalQuantity =
+            (quantitiesByProduct.get(productId) || 0) + item.quantity;
+
+          if (!Number.isSafeInteger(totalQuantity)) {
+            throw new OrderCancellationError(
+              409,
+              "Order contains an invalid total product quantity",
+            );
+          }
+
+          quantitiesByProduct.set(productId, totalQuantity);
+        }
+
+        for (const [productId, quantity] of quantitiesByProduct) {
+          const result = await Product.updateOne(
+            { _id: productId },
+            { $inc: { stock: quantity } },
+            { session },
+          );
+
+          if (result.matchedCount === 0) {
+            throw new OrderCancellationError(
+              409,
+              `Product ${productId} no longer exists; order was not cancelled`,
+            );
+          }
+        }
+
+        cancelledOrder = await Order.findOneAndUpdate(
+          { ...orderFilter, status: "pending" },
+          { $set: { status: "cancelled" } },
+          { new: true, session },
+        );
+
+        if (!cancelledOrder) {
+          throw new OrderCancellationError(
+            409,
+            "Order status changed while it was being cancelled",
+          );
+        }
+      },
+      {
+        readPreference: "primary",
+        readConcern: { level: "snapshot" },
+        writeConcern: { w: "majority" },
+      },
+    );
+
+    return cancelledOrder;
+  } finally {
+    await session.endSession();
+  }
+}
+
+function respondToCancellationError(res, error, context) {
+  if (error instanceof OrderCancellationError) {
+    return res.status(error.status).send(error.message);
+  }
+
+  console.error(context, error);
+  return res.status(500).send("Failed to cancel order and restore stock");
+}
+
 /*
 |--------------------------------------------------------------------------
 | CLIENT
@@ -210,31 +330,14 @@ const cancelMyOrder = async (req, res) => {
       return res.status(400).send("Invalid order ID");
     }
 
-    const order = await Order.findOne({
-      _id: orderId,
-      user: userId,
-    });
-
-    if (!order) {
-      return res.status(404).send("Order not found");
-    }
-
-    if (order.status !== "pending") {
-      return res.status(400).send("You cannot cancel this order");
-    }
-
-    order.status = "cancelled";
-
-    await order.save();
+    const order = await cancelOrderWithStock(orderId, userId);
 
     return res.status(200).json({
       message: "Order cancelled successfully",
       order,
     });
   } catch (error) {
-    console.error("Cancel order error:", error);
-
-    return res.status(500).send("Failed to cancel order");
+    return respondToCancellationError(res, error, "Cancel order error:");
   }
 };
 
@@ -336,84 +439,66 @@ const updateOrderStatus = async (req, res) => {
       return res.status(400).send("Invalid order ID");
     }
 
+    if (status === "cancelled") {
+      const order = await cancelOrderWithStock(orderId);
+
+      return res.status(200).json({
+        message: "Order status updated successfully",
+        order,
+      });
+    }
+
     const order = await Order.findById(orderId);
 
     if (!order) {
       return res.status(404).send("Order not found");
     }
 
-    order.status = status;
+    if (order.status === "cancelled") {
+      return res.status(409).send("Cancelled orders cannot be reopened");
+    }
 
-    await order.save();
+    const updatedOrder = await Order.findOneAndUpdate(
+      { _id: orderId, status: order.status },
+      { $set: { status } },
+      { new: true },
+    );
+
+    if (!updatedOrder) {
+      return res.status(409).send("Order status changed; please try again");
+    }
 
     return res.status(200).json({
       message: "Order status updated successfully",
-      order,
+      order: updatedOrder,
     });
   } catch (error) {
+    if (error instanceof OrderCancellationError) {
+      return res.status(error.status).send(error.message);
+    }
+
     console.error("Update order status error:", error);
 
     return res.status(500).send("Failed to update order status");
   }
 };
 
-const deleteOrder = async (req, res) => {
+const cancelOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
-
-    /* =====================================================
-       CHECK ORDER ID
-    ===================================================== */
 
     if (!mongoose.Types.ObjectId.isValid(orderId)) {
       return res.status(400).send("Invalid order ID");
     }
 
-    /* =====================================================
-       FIND ORDER
-    ===================================================== */
-
-    const order = await Order.findById(orderId);
-
-    if (!order) {
-      return res.status(404).send("Order not found");
-    }
-
-    /* =====================================================
-       RESTORE PRODUCT STOCK
-    ===================================================== */
-
-    for (const item of order.items) {
-      const product = await Product.findById(item.product);
-
-      if (!product) {
-        console.warn(`Product ${item.product} not found while restoring stock`);
-
-        continue;
-      }
-
-      product.stock += item.quantity;
-
-      await product.save();
-    }
-
-    /* =====================================================
-       DELETE ORDER
-    ===================================================== */
-
-    await Order.findByIdAndDelete(orderId);
-
-    /* =====================================================
-       RESPONSE
-    ===================================================== */
+    const order = await cancelOrderWithStock(orderId);
 
     return res.status(200).json({
-      message: "Order deleted successfully and stock restored",
+      message: "Order cancelled successfully and stock restored",
+      order,
     });
   } catch (error) {
-    console.error("Delete order error:", error);
-
-    return res.status(500).send("Failed to delete order and restore stock");
+    return respondToCancellationError(res, error, "Cancel order error:");
   }
 };
 
@@ -431,5 +516,6 @@ module.exports = {
   getAllOrders,
   getOrder,
   updateOrderStatus,
-  deleteOrder,
+  cancelOrder,
+  deleteOrder: cancelOrder,
 };

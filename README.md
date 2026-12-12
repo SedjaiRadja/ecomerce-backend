@@ -109,6 +109,10 @@ The backend provides REST API endpoints for:
 | Admin          | Administrative operations                           |
 | Dashboard      | Dashboard statistics and data                       |
 
+### User management
+
+`GET /api/users` returns registered users' IDs, names, email addresses, and roles. It requires a valid access token and admin authorization; authentication secrets are never included in the response.
+
 ## 🖼️ Image Management
 
 Product images are managed using **Cloudinary**.

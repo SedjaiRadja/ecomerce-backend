@@ -22,7 +22,14 @@ const productSchema = new mongoose.Schema(
 
     image: {
       type: String,
-      required: true,
+      required: function () {
+        return !Array.isArray(this.images) || this.images.length === 0;
+      },
+    },
+
+    images: {
+      type: [String],
+      default: undefined,
     },
 
     category: {
